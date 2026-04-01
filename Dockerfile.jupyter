@@ -1,0 +1,82 @@
+# Use latest Jupyter base notebook (includes Python 3.11)
+FROM jupyter/base-notebook:latest
+
+# Switch to root for installation
+USER root
+
+# Install Java 17 and Curl (required for Spark 4.x)
+RUN apt-get update && apt-get install -y \
+    openjdk-17-jdk \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Set JAVA_HOME (Java 17 for Spark 4.x)
+ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+ENV PATH=$JAVA_HOME/bin:$PATH
+
+# Download dependencies matching Spark 4.1.1 setup
+# Using only AWS SDK v2 (Hadoop 3.4+ native) - matching Spark cluster setup
+RUN mkdir -p /opt/spark/jars && \
+    # PostgreSQL JDBC (latest stable)
+    curl -L -o /opt/spark/jars/postgresql-42.7.1.jar \
+    https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.1/postgresql-42.7.1.jar && \
+    # Iceberg runtime for Spark 4.0
+    curl -L -o /opt/spark/jars/iceberg-spark-runtime-4.0_2.13-1.10.1.jar \
+    https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-spark-runtime-4.0_2.13/1.10.1/iceberg-spark-runtime-4.0_2.13-1.10.1.jar && \
+    # Hadoop AWS connector
+    curl -L -o /opt/spark/jars/hadoop-aws-3.4.2.jar \
+    https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/3.4.2/hadoop-aws-3.4.2.jar && \
+    # AWS SDK v2 (required by Hadoop 3.4.x for S3A)
+    curl -L -o /opt/spark/jars/bundle-2.29.47.jar \
+    https://repo1.maven.org/maven2/software/amazon/awssdk/bundle/2.29.47/bundle-2.29.47.jar
+
+# Verify JARs downloaded
+RUN echo "✓ Downloaded JARs:" && \
+    ls -lh /opt/spark/jars/ | grep -E "postgresql|iceberg|hadoop-aws|bundle-2"
+
+# Switch back to jovyan user for package installation
+USER jovyan
+
+# Install Python packages (including PySpark 4.1.1)
+RUN pip install --no-cache-dir \
+    pyspark==4.1.1 \
+    pandas \
+    numpy \
+    scikit-learn \
+    matplotlib \
+    seaborn \
+    plotly \
+    sqlalchemy \
+    psycopg2-binary \
+    dbt-core \
+    dbt-postgres \
+    pyarrow \
+    boto3 \
+    minio
+
+# Create jupyter config to ensure environment variables are passed to kernels
+RUN mkdir -p /home/jovyan/.jupyter
+
+# Set Spark environment variables (CRITICAL: proper SPARK_HOME)
+ENV SPARK_HOME=/opt/spark
+ENV PATH=$SPARK_HOME/bin:$PATH
+ENV PYTHONPATH=$SPARK_HOME/python:$PYTHONPATH
+
+# PySpark configuration
+ENV PYSPARK_PYTHON=python3
+ENV PYSPARK_DRIVER_PYTHON=jupyter
+ENV PYSPARK_DRIVER_PYTHON_OPTS=notebook
+
+# Ensure Spark finds JARs by adding to classpath
+ENV SPARK_EXTRA_CLASSPATH="/opt/spark/jars/*"
+
+# Use wildcard pattern instead of hardcoding jar names
+ENV PYSPARK_SUBMIT_ARGS="--driver-class-path /opt/spark/jars/* --jars /opt/spark/jars/* pyspark-shell"
+
+# Copy environment setup to bashrc
+RUN echo 'export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64' >> /home/jovyan/.bashrc && \
+    echo 'export SPARK_HOME=/opt/spark' >> /home/jovyan/.bashrc && \
+    echo 'export SPARK_EXTRA_CLASSPATH="/opt/spark/jars/*"' >> /home/jovyan/.bashrc && \
+    echo 'export PATH=$SPARK_HOME/bin:$PATH' >> /home/jovyan/.bashrc
+
+WORKDIR /home/jovyan/work

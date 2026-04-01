@@ -1,0 +1,59 @@
+# Airflow Dockerfile - COMPLETE WITH ALL DEPENDENCIES
+FROM apache/airflow:3.1.6-python3.11
+
+LABEL description="Airflow 3.1.6 with complete Spark/Iceberg/S3 dependencies"
+LABEL version="3.1.6-complete"
+
+ENV AIRFLOW_HOME=/opt/airflow \
+    JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+
+USER root
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    docker.io \
+    openjdk-17-jre-headless \
+    postgresql-client \
+    build-essential \
+    curl \
+    git && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN mkdir -p /opt/spark/jars && \
+    chown -R airflow:root /opt/spark
+
+RUN curl -L -o /opt/spark/jars/postgresql-42.7.1.jar \
+    https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.1/postgresql-42.7.1.jar && \
+    curl -L -o /opt/spark/jars/iceberg-spark-runtime-4.0_2.13-1.10.1.jar \
+    https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-spark-runtime-4.0_2.13/1.10.1/iceberg-spark-runtime-4.0_2.13-1.10.1.jar && \
+    curl -L -o /opt/spark/jars/hadoop-aws-3.4.2.jar \
+    https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/3.4.2/hadoop-aws-3.4.2.jar && \
+    curl -L -o /opt/spark/jars/aws-java-sdk-bundle-1.12.780.jar \
+    https://repo1.maven.org/maven2/com/amazonaws/aws-java-sdk-bundle/1.12.780/aws-java-sdk-bundle-1.12.780.jar && \
+    echo "✅ All JARs downloaded" && \
+    chmod 644 /opt/spark/jars/*.jar && \
+    chown -R airflow:root /opt/spark/jars
+
+USER airflow
+
+COPY --chown=airflow:airflow requirements.txt /tmp/requirements.txt
+RUN pip install --upgrade pip && \
+    pip install --no-cache-dir -r /tmp/requirements.txt && \
+    rm /tmp/requirements.txt
+
+RUN PYSPARK_JARS=$(python3.11 -c "import pyspark; import os; print(os.path.join(pyspark.__path__[0], 'jars'))") && \
+    echo "PySpark jars dir: $PYSPARK_JARS" && \
+    cp /opt/spark/jars/*.jar "$PYSPARK_JARS/" && \
+    echo "✅ Copied custom JARs into PySpark jars directory" && \
+    ls -la "$PYSPARK_JARS/" | grep -E "hadoop-aws|aws-java|iceberg|postgresql"
+
+ENV SPARK_CONF_DIR=/opt/spark/conf
+
+WORKDIR ${AIRFLOW_HOME}
+RUN echo "" && \
+    echo "PySpark JARs dir:" && \
+    python3.11 -c "import pyspark, os; d=os.path.join(pyspark.__path__[0],'jars'); print(f'  {d} ({len(os.listdir(d))} jars)')" && \
+    echo "Custom JARs at /opt/spark/jars/:" && \
+    ls -1 /opt/spark/jars/ && \
+    echo ""

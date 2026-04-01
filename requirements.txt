@@ -1,0 +1,16 @@
+# Data Processing
+Faker>=18.0.0
+pandas>=2.0.0
+pyspark>=4.0.0
+pyarrow>=14.0.0
+minio>=7.2.0
+
+# Airflow Providers (NOT included in base image)
+apache-airflow-providers-apache-spark>=4.10.0
+apache-airflow-providers-postgres>=5.5.0
+apache-airflow-providers-docker>=3.7.0
+
+# Utilities
+pydantic>=2.0.0
+python-dateutil>=2.8.2
+psycopg2-binary>=2.9.0
